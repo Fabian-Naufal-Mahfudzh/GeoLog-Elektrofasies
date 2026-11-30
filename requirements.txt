@@ -1,0 +1,6 @@
+lasio
+numpy
+pandas
+scipy
+matplotlib
+streamlit
