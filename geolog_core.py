@@ -17,7 +17,7 @@ INTERPRETASI = {
 
 # MODUL 3: class, object, encapsulation, inheritance, polymorphism
 class WellLog:
-    def _init_(self, nama, satuan, data):
+    def __init__(self, nama, satuan, data):
         self.nama = nama
         self.satuan = satuan
         self.__data = data.copy()
@@ -33,8 +33,8 @@ class WellLog:
 
 
 class GammaRayLog(WellLog):
-    def _init_(self, data):
-        super()._init_("Gamma Ray", "API", data)
+    def __init__(self, data):
+        super().__init__("Gamma Ray", "API", data)
 
     def ringkasan(self):
         return {"Log": self.nama, "Mean GR (API)": self.get_data().mean()}
@@ -48,8 +48,8 @@ class GammaRayLog(WellLog):
 
 
 class DensityLog(WellLog):
-    def _init_(self, data):
-        super()._init_("Density", "g/cm3", data)
+    def __init__(self, data):
+        super().__init__("Density", "g/cm3", data)
 
     def ringkasan(self):
         return {"Log": self.nama, "Median RHOB (g/cm3)": self.get_data().median()}
@@ -131,7 +131,7 @@ def hitung_skor(zona):
 
 
 class GeoLogAnalyzer:
-    def _init_(self, data, nama_sumur="Well"):
+    def __init__(self, data, nama_sumur="Well"):
         self.nama_sumur = nama_sumur
         data = data.copy()
         data.columns = data.columns.str.upper()
