@@ -317,7 +317,7 @@ class GeoLogAnalyzer:
 
 
 # Uji OOP dari terminal. Blok ini tidak berjalan saat diimpor app.py.
-if _name_ == "_main_":
+if __name__ == "__main__":
     geolog = GeoLogAnalyzer.baca_las("data/Poeppels Corner 1.las")
     print("Nama sumur:", geolog.nama_sumur)
     print("Kedalaman analisis:", geolog.depth_start, "-", geolog.depth_end, "m")
