@@ -26,23 +26,57 @@ WARNA_SKOR = {"Tinggi": "#29834b", "Sedang": "#78c8eb", "Rendah": "#e99c33",
               "Kandidat Sementara": "#e0bb30", "Data Tidak Mencukupi": "white"}
 
 
+# Modul 1, 2 dan 4: deteksi dan standardisasi satuan LAS.
+def normalisasi_satuan(unit):
+    return "".join(str(unit or "").upper().split()).replace("³", "3").replace("^", "")
+
+
+def faktor_satuan(parameter, unit):
+    satuan = normalisasi_satuan(unit)
+    faktor = {
+        "DEPTH": {
+            "M": 1.0, "METER": 1.0, "METERS": 1.0,
+            "METRE": 1.0, "METRES": 1.0,
+            "FT": 0.3048, "F": 0.3048, "FEET": 0.3048, "FOOT": 0.3048
+        },
+        "GR": {"API": 1.0, "GAPI": 1.0},
+        "RHOB": {
+            "GCM3": 1.0, "G/CM3": 1.0, "G/CC": 1.0, "GCC": 1.0,
+            "G/C3": 1.0, "GM/CC": 1.0, "GM/C3": 1.0, "GM/CM3": 1.0,
+            "GMCC": 1.0, "GMCM3": 1.0, "GCM-3": 1.0,
+            "KG/M3": 0.001, "KGM3": 0.001, "KGM-3": 0.001
+        }
+    }
+    if satuan not in faktor[parameter]:
+        raise ValueError(
+            f"Satuan {parameter} tidak dikenali: {unit or '(kosong)'}. "
+            "Periksa dan konfirmasi satuan pada header LAS sebelum analisis."
+        )
+    return faktor[parameter][satuan]
+
+
 # Modul 4: membaca file LAS dari upload, bukan nama file tetap.
 def baca_upload(isi):
     las = lasio.read(io.StringIO(isi.decode("utf-8-sig", errors="replace")))
-    satuan = {c.mnemonic.upper(): c.unit.strip().upper() for c in las.curves}
+    satuan = {c.mnemonic.strip().upper(): c.unit for c in las.curves}
     if not {"GR", "RHOB"}.issubset(satuan):
         raise ValueError("File LAS harus memiliki kurva GR dan RHOB.")
-    if las.curves[0].unit.strip().upper() not in ("M", "METER", "METERS", "METRE", "METRES"):
-        raise ValueError("Kedalaman harus dalam meter (m).")
-    if satuan["GR"] not in ("API", "GAPI"):
-        raise ValueError("Satuan GR harus API atau GAPI.")
-    if satuan["RHOB"] not in ("GCM3", "G/C M3", "G/CM3", "G/CC", "GCC", "G/CM^3", "G/CM³"):
-        raise ValueError("Satuan RHOB harus g/cm3 (misalnya GCM3).")
+    unit_asli = {"DEPTH": las.curves[0].unit, "GR": satuan["GR"], "RHOB": satuan["RHOB"]}
     data = las.df().reset_index()
     data = data.rename(columns={data.columns[0]: "DEPTH"})
+    data.columns = data.columns.str.strip().str.upper()
+    data = data[["DEPTH", "GR", "RHOB"]].copy()
+    # Hilangkan NULL sebelum konversi, agar nilai kosong tidak menjadi data valid.
+    null = float(las.well["NULL"].value) if "NULL" in las.well else -999.25
+    for parameter in ["DEPTH", "GR", "RHOB"]:
+        data[parameter] = pd.to_numeric(data[parameter], errors="coerce")
+        data[parameter] = data[parameter].replace([null, -999.25, np.inf, -np.inf], np.nan)
+        data[parameter] = data[parameter] * faktor_satuan(parameter, unit_asli[parameter])
     nama = str(las.well["WELL"].value) if "WELL" in las.well else "Well"
-    # Modul 3: membuat objek analyzer dari backend yang sudah diuji pengguna.
-    return GeoLogAnalyzer(data, nama)
+    # Algoritma inti tetap memakai meter, API dan g/cm3.
+    geolog = GeoLogAnalyzer(data, nama)
+    geolog.satuan_asli = unit_asli
+    return geolog
 
 
 # Modul 5: visualisasi enam track dengan sumbu kedalaman yang sama.
@@ -125,7 +159,7 @@ def main():
     st.set_page_config(page_title="GeoLog V2", page_icon="🪨", layout="wide")
     st.title("GeoLog V2")
     st.caption("Interactive Well Logging & Electrofacies Interpretation System")
-    st.info("Unggah LAS dengan GR (API), RHOB (g/cm³), dan kedalaman (m). Analisis menggunakan GR sebagai dasar bentuk elektrofasies dan RHOB sebagai pendukung batas interval.")
+    st.info("Unggah LAS dengan GR (API/GAPI), RHOB (g/cm³, G/C3, kg/m³, atau satuan setara yang dikenali), dan kedalaman (m/ft). Satuan distandardisasi otomatis ke API, g/cm³, dan meter. Analisis elektrofasies memerlukan GR dan RHOB bersamaan.")
     file = st.file_uploader("Upload Well Data (.las)", type=["las"])
     if file is None:
         st.write("Unggah file LAS untuk memulai analisis.")
@@ -149,6 +183,9 @@ def main():
     geolog = st.session_state["geolog"]
     hasil = geolog.df_segmentasi
     st.subheader(geolog.nama_sumur)
+    if hasattr(geolog, "satuan_asli"):
+        unit = geolog.satuan_asli
+        st.caption(f"Satuan LAS: kedalaman {unit['DEPTH']} → m | GR {unit['GR']} → API | RHOB {unit['RHOB']} → g/cm³.")
     a, b, c, d = st.columns(4)
     a.metric("Top (m)", f"{geolog.depth_start:.2f}")
     b.metric("Bottom (m)", f"{geolog.depth_end:.2f}")
