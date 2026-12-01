@@ -17,7 +17,7 @@ INTERPRETASI = {
 
 # MODUL 3: class, object, encapsulation, inheritance, polymorphism
 class WellLog:
-    def __init__(self, nama, satuan, data):
+    def _init_(self, nama, satuan, data):
         self.nama = nama
         self.satuan = satuan
         self.__data = data.copy()
@@ -33,8 +33,8 @@ class WellLog:
 
 
 class GammaRayLog(WellLog):
-    def __init__(self, data):
-        super().__init__("Gamma Ray", "API", data)
+    def _init_(self, data):
+        super()._init_("Gamma Ray", "API", data)
 
     def ringkasan(self):
         return {"Log": self.nama, "Mean GR (API)": self.get_data().mean()}
@@ -48,8 +48,8 @@ class GammaRayLog(WellLog):
 
 
 class DensityLog(WellLog):
-    def __init__(self, data):
-        super().__init__("Density", "g/cm3", data)
+    def _init_(self, data):
+        super()._init_("Density", "g/cm3", data)
 
     def ringkasan(self):
         return {"Log": self.nama, "Median RHOB (g/cm3)": self.get_data().median()}
@@ -131,7 +131,7 @@ def hitung_skor(zona):
 
 
 class GeoLogAnalyzer:
-    def __init__(self, data, nama_sumur="Well"):
+    def _init_(self, data, nama_sumur="Well"):
         self.nama_sumur = nama_sumur
         data = data.copy()
         data.columns = data.columns.str.upper()
@@ -151,6 +151,9 @@ class GeoLogAnalyzer:
         self.data_analysis = self.data_log[
             self.data_log["DEPTH"].between(self.depth_start, self.depth_end)
         ].copy().reset_index(drop=True)
+        # Data berpasangan: GR dan RHOB wajib valid di setiap sampel.
+        self.valid_pair = self.data_analysis[["GR", "RHOB"]].notna().all(axis=1)
+        self.data_analysis["GR_RHOB_Valid"] = self.valid_pair
         self.gr_log = GammaRayLog(self.data_analysis["GR"])
         self.rhob_log = DensityLog(self.data_analysis["RHOB"])
         self.df_segmentasi = None
@@ -184,8 +187,13 @@ class GeoLogAnalyzer:
             raise ValueError("Sampling kedalaman tidak valid.")
         n = max(2, int(round(2 / step)))
         min_interval = 5
-        gr = data["GR_Smooth"]
-        rhob = data["RHOB_Smooth"]
+        # Smoothing khusus analisis tidak melewati celah salah satu log.
+        gr = data["GR"].where(self.valid_pair).rolling(7, center=True).mean()
+        rhob = data["RHOB"].where(self.valid_pair).rolling(7, center=True).mean()
+        # Batas wajib pada transisi data valid/tidak valid (titik tengah sampel).
+        pindah = self.valid_pair.ne(self.valid_pair.shift(fill_value=True))
+        tengah = (data["DEPTH"] + data["DEPTH"].shift()) / 2
+        batas_data = tengah[pindah].dropna().tolist()
         delta_gr = abs(gr.iloc[::-1].rolling(n).median().iloc[::-1] - gr.shift(1).rolling(n).median())
         delta_rhob = abs(rhob.iloc[::-1].rolling(n).median().iloc[::-1] - rhob.shift(1).rolling(n).median())
         skor = np.maximum(delta_gr / 15, np.minimum(delta_gr / 8, delta_rhob.fillna(0) / 0.08)).fillna(0)
@@ -193,7 +201,9 @@ class GeoLogAnalyzer:
                  (data["DEPTH"] > self.depth_end - min_interval)] = 0
         puncak, _ = find_peaks(skor.values, height=1,
                                distance=max(1, int(np.ceil(min_interval / step))))
-        self.batas = sorted(set([self.depth_start] + data["DEPTH"].iloc[puncak].tolist() + [self.depth_end]))
+        batas_adaptif = [d for d in data["DEPTH"].iloc[puncak].tolist()
+                          if all(abs(d - b) >= min_interval for b in batas_data)]
+        self.batas = sorted(set([self.depth_start] + batas_adaptif + batas_data + [self.depth_end]))
 
     def ambil_zona(self, i):
         top, bottom = self.batas[i:i + 2]
@@ -204,11 +214,29 @@ class GeoLogAnalyzer:
     def analisis(self):
         self.pengolahan()
         self.segmentasi_adaptif()
-        self.hasil_smoothing = {w: self.gr_log.smoothing(w) for w in self.daftar_window}
+        gr_pasangan = self.data_analysis["GR"].where(self.valid_pair)
+        self.hasil_smoothing = {w: gr_pasangan.rolling(w, center=True).mean()
+                                for w in self.daftar_window}
         hasil = []
         for i in range(len(self.batas) - 1):
             top, bottom = self.batas[i:i + 2]
             zona = self.ambil_zona(i)
+            valid = zona["GR_RHOB_Valid"]
+            if zona.empty or not valid.all():
+                hasil.append({
+                    "Zone": i + 1, "Top": top, "Bottom": bottom, "Thickness": bottom - top,
+                    "Mean GR": zona["GR"].mean(), "Median RHOB": zona["RHOB"].median(),
+                    "Electrofacies": "No Data", "Interpretation": INTERPRETASI["No Data"],
+                    "Reanalysis": "No Data", "Reanalysis Status": "Missing GR/RHOB", "Window Agreement": "-",
+                    "New Interpretation": INTERPRETASI["No Data"], "Recommendation": "No Data",
+                    "Alternative": "-", "Confidence Score": np.nan, "Score Margin": np.nan,
+                    "Confidence Level": "Data Tidak Mencukupi", "Recommended Interpretation": INTERPRETASI["No Data"],
+                    "Final Electrofacies": "No Data", "Final Interpretation": INTERPRETASI["No Data"],
+                    "Correction Status": "Missing GR/RHOB", "Correction Note": "",
+                    "Valid GR+RHOB Samples": int(valid.sum()), "Total Samples": len(zona)
+                })
+                continue
+            zona["GR_Smooth"] = self.hasil_smoothing[7].loc[zona.index]
             awal = klasifikasi_elektrofasies(zona)
             ulang, status, dukungan = awal, "Original", "-"
             daftar_hasil, daftar_skor = [], []
@@ -258,7 +286,8 @@ class GeoLogAnalyzer:
                 "Alternative": alternatif, "Confidence Score": nilai, "Score Margin": selisih,
                 "Confidence Level": level, "Recommended Interpretation": interpretasi_rekomendasi,
                 "Final Electrofacies": final, "Final Interpretation": interpretasi_rekomendasi,
-                "Correction Status": "Automatic Candidate", "Correction Note": ""
+                "Correction Status": "Automatic Candidate", "Correction Note": "",
+                "Valid GR+RHOB Samples": int(valid.sum()), "Total Samples": len(zona)
             })
         self.df_segmentasi = pd.DataFrame(hasil)
         return self.df_segmentasi
@@ -271,6 +300,8 @@ class GeoLogAnalyzer:
         kondisi = self.df_segmentasi["Zone"] == nomor_zona
         if not kondisi.any():
             raise ValueError("Zona tidak ditemukan.")
+        if (self.df_segmentasi.loc[kondisi, "Recommendation"] == "No Data").any():
+            raise ValueError("Zona No Data tidak dapat dikoreksi menjadi elektrofasies: data GR/RHOB tidak mencukupi.")
         self.df_segmentasi.loc[kondisi, "Final Electrofacies"] = pola_baru
         self.df_segmentasi.loc[kondisi, "Final Interpretation"] = INTERPRETASI[pola_baru]
         self.df_segmentasi.loc[kondisi, "Correction Status"] = "Manually Corrected"
@@ -286,7 +317,7 @@ class GeoLogAnalyzer:
 
 
 # Uji OOP dari terminal. Blok ini tidak berjalan saat diimpor app.py.
-if __name__ == "__main__":
+if _name_ == "_main_":
     geolog = GeoLogAnalyzer.baca_las("data/Poeppels Corner 1.las")
     print("Nama sumur:", geolog.nama_sumur)
     print("Kedalaman analisis:", geolog.depth_start, "-", geolog.depth_end, "m")
