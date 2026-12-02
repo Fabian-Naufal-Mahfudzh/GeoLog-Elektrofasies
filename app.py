@@ -159,7 +159,7 @@ def main():
     st.set_page_config(page_title="GeoLog V2", page_icon="🪨", layout="wide")
     st.title("GeoLog V2")
     st.caption("Interactive Well Logging & Electrofacies Interpretation System")
-    nama_pengembang = "fabiannfal"
+    nama_pengembang = "kelompok 4"
     st.markdown(f"**Developed by {nama_pengembang}**")
     st.caption(f"© 2026 {nama_pengembang} | Teknik Geofisika — Institut Teknologi Sumatera")
     st.info("Unggah LAS dengan GR (API/GAPI), RHOB (g/cm³, G/C3, kg/m³, atau satuan setara yang dikenali), dan kedalaman (m/ft). Satuan distandardisasi otomatis ke API, g/cm³, dan meter. Analisis elektrofasies memerlukan GR dan RHOB bersamaan.")
